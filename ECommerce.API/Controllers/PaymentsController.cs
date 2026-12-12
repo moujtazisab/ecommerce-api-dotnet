@@ -174,6 +174,49 @@ public class PaymentsController : ControllerBase
         if (newStatus == "PAID" && payment.PaymentDate == null)
             payment.PaymentDate = DateTime.UtcNow;
 
+        if (newStatus == "PAID")
+        {
+            var order = await _context.Orders
+                .FirstOrDefaultAsync(o => o.OrderId == payment.OrderId);
+
+            if (order != null && order.Status is not "DELIVERED" and not "CANCELLED")
+            {
+                var oldStatus = order.Status;
+                order.Status = "PROCESSING";
+
+                if (oldStatus != "PROCESSING")
+                {
+                    _context.OrderStatusHistories.Add(new OrderStatusHistory
+                    {
+                        OrderId = order.OrderId,
+                        OldStatus = oldStatus,
+                        NewStatus = "PROCESSING",
+                        ChangedByUserId = CurrentUserId,
+                        Comment = "Automatique: paiement confirmé",
+                        ChangedAt = DateTime.UtcNow
+                    });
+                }
+
+                var shipment = await _context.Shipments
+                    .FirstOrDefaultAsync(s => s.OrderId == payment.OrderId);
+
+                if (shipment == null)
+                {
+                    _context.Shipments.Add(new Shipment
+                    {
+                        OrderId = payment.OrderId,
+                        TrackingNumber = $"TRK-{order.OrderNumber[4..]}",
+                        Carrier = "Service de livraison",
+                        Status = "PREPARING"
+                    });
+                }
+                else if (shipment.Status == "PREPARING")
+                {
+                    shipment.Status = "PREPARING";
+                }
+            }
+        }
+
         if (newStatus == "REFUNDED")
             payment.PaymentDate = DateTime.UtcNow;
 

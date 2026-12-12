@@ -20,6 +20,7 @@ public class CategoriesController : ControllerBase
     }
 
     // GET: api/Categories
+    [AllowAnonymous]
     [HttpGet]
     public async Task<IActionResult> GetAll()
     {
@@ -58,6 +59,10 @@ public class CategoriesController : ControllerBase
             return Conflict(new { message = "Category already exists." });
 
         category.Name = name;
+        category.Description = category.Description?.Trim();
+        category.ImageUrl = category.ImageUrl?.Trim();
+        if (category.CreatedAt == default)
+            category.CreatedAt = DateTime.UtcNow;
 
         _context.Categories.Add(category);
         await _context.SaveChangesAsync();
@@ -95,6 +100,8 @@ public class CategoriesController : ControllerBase
 
         existingCategory.Name = name;
         existingCategory.Description = category.Description;
+        existingCategory.ImageUrl = category.ImageUrl?.Trim();
+        existingCategory.IsActive = category.IsActive;
 
         await _context.SaveChangesAsync();
 

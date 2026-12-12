@@ -33,7 +33,9 @@ public class ReviewsController : ControllerBase
             .AsNoTracking()
             .AsQueryable();
 
-        if (!(User.Identity?.IsAuthenticated == true && IsAdmin))
+        if (User.Identity?.IsAuthenticated == true && !IsAdmin)
+            query = query.Where(r => r.IsApproved || r.UserId == CurrentUserId);
+        else if (!(User.Identity?.IsAuthenticated == true))
             query = query.Where(r => r.IsApproved);
 
         var reviews = await query

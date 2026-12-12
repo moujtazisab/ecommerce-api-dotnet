@@ -6,6 +6,7 @@ using System.Text;
 using ECommerce.API.Data;
 using ECommerce.API.Models;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
@@ -125,9 +126,53 @@ public class AuthController : ControllerBase
                 lastName = user.LastName,
                 email = user.Email,
                 roleId = user.RoleId,
-                role = user.RoleId == 1 ? "Admin" : "Client"
+                role = GetRoleName(user.RoleId)
             }
         });
+    }
+
+    [Authorize]
+    [HttpPut("change-password")]
+    public async Task<IActionResult> ChangePassword(ChangePasswordRequest request)
+    {
+        var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!int.TryParse(userIdClaim, out var userId))
+        {
+            return Unauthorized(new { message = "Invalid session." });
+        }
+
+        if (string.IsNullOrWhiteSpace(request.CurrentPassword) ||
+            string.IsNullOrWhiteSpace(request.NewPassword) ||
+            string.IsNullOrWhiteSpace(request.ConfirmPassword))
+        {
+            return BadRequest(new { message = "All password fields are required." });
+        }
+
+        if (request.NewPassword.Length < 8)
+        {
+            return BadRequest(new { message = "The new password must contain at least 8 characters." });
+        }
+
+        if (request.NewPassword != request.ConfirmPassword)
+        {
+            return BadRequest(new { message = "The new password and confirmation do not match." });
+        }
+
+        var user = await _context.Users.FindAsync(userId);
+        if (user == null || !user.IsActive)
+        {
+            return Unauthorized(new { message = "User not found or inactive." });
+        }
+
+        if (!VerifyPassword(request.CurrentPassword, user.PasswordHash))
+        {
+            return BadRequest(new { message = "The current password is incorrect." });
+        }
+
+        user.PasswordHash = HashPassword(request.NewPassword);
+        await _context.SaveChangesAsync();
+
+        return Ok(new { message = "Password changed successfully." });
     }
 
     private string GenerateJwtToken(User user)
@@ -146,7 +191,7 @@ public class AuthController : ControllerBase
         {
             new(ClaimTypes.NameIdentifier, user.UserId.ToString()),
             new(ClaimTypes.Email, user.Email),
-            new(ClaimTypes.Role, user.RoleId == 1 ? "Admin" : "Client"),
+            new(ClaimTypes.Role, GetRoleName(user.RoleId)),
             new("RoleId", user.RoleId.ToString()),
             new("FirstName", user.FirstName),
             new("LastName", user.LastName)
@@ -186,6 +231,13 @@ public class AuthController : ControllerBase
 
         return $"{Convert.ToBase64String(salt)}:{Convert.ToBase64String(hash)}";
     }
+
+    private static string GetRoleName(byte roleId) => roleId switch
+    {
+        1 => "Admin",
+        3 => "Confirmatrice",
+        _ => "Client"
+    };
 
     private static bool VerifyPassword(string password, string storedHash)
     {
@@ -229,4 +281,10 @@ public record RegisterRequest(
 public record LoginRequest(
     string Email,
     string Password
+);
+
+public record ChangePasswordRequest(
+    string CurrentPassword,
+    string NewPassword,
+    string ConfirmPassword
 );

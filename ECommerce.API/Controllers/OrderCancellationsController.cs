@@ -2,6 +2,7 @@
 using System.Security.Claims;
 using ECommerce.API.Data;
 using ECommerce.API.Models;
+using ECommerce.API.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -97,6 +98,9 @@ public class OrderCancellationsController : ControllerBase
             return BadRequest(new { message = "Reason cannot exceed 500 characters." });
 
         var order = await _context.Orders
+            .Include(item => item.OrderItems)
+            .ThenInclude(item => item.Product)
+            .ThenInclude(product => product.Variants)
             .FirstOrDefaultAsync(o => o.OrderId == request.OrderId);
 
         if (order == null)
@@ -112,10 +116,12 @@ public class OrderCancellationsController : ControllerBase
             "PENDING",
             "CONFIRMED",
             "PAID",
-            "PROCESSING"
+            "PROCESSING",
+            "NO_ANSWER",
+            "CALLBACK"
         };
 
-        if (!eligibleStatuses.Contains(order.Status))
+        if (!eligibleStatuses.Contains(order.Status, StringComparer.OrdinalIgnoreCase))
             return BadRequest(new
             {
                 message = "This order can no longer be cancelled."
@@ -130,6 +136,10 @@ public class OrderCancellationsController : ControllerBase
                 message = "A cancellation request already exists for this order."
             });
 
+        var stockError = InventoryStockService.RestoreOrderStock(order);
+        if (stockError is not null)
+            return Conflict(new { message = stockError });
+
         var cancellation = new OrderCancellation
         {
             OrderId = order.OrderId,
@@ -140,9 +150,19 @@ public class OrderCancellationsController : ControllerBase
             RefundStatus = "PENDING"
         };
 
+        var oldStatus = order.Status;
         order.Status = "CANCELLED";
 
         _context.OrderCancellations.Add(cancellation);
+        _context.OrderStatusHistories.Add(new OrderStatusHistory
+        {
+            OrderId = order.OrderId,
+            OldStatus = oldStatus,
+            NewStatus = order.Status,
+            ChangedByUserId = CurrentUserId,
+            Comment = request.Reason.Trim(),
+            ChangedAt = DateTime.UtcNow
+        });
 
         await _context.SaveChangesAsync();
 

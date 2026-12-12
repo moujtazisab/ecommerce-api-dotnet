@@ -1,137 +1,25 @@
-# Shopora.API
+# Fashion commerce API
 
-RESTful backend for **Shopora**, a full-stack e-commerce platform. Built with ASP.NET Core, Entity Framework Core and SQL Server, secured with JWT authentication.
+ASP.NET Core Web API backed by Entity Framework Core and SQL Server.
 
-> Frontend repository: [shopora-web](https://github.com/moujtazisab/ecommerce-web-react)
+## Run locally
 
-<!-- Add a screenshot of Swagger here -->
-<!-- ![Swagger UI](docs/swagger.png) -->
+Configure `ConnectionStrings:DefaultConnection` and the JWT settings through user-secrets or another local secret provider. Do not commit credentials.
 
-## Features
-
-- JWT authentication with role-based authorization (Admin / Customer)
-- Product catalog with categories, sub-categories and suppliers
-- Orders, order items, payments and shipments management
-- Discounts and order cancellations
-- Product reviews and ratings
-- Admin dashboard statistics and reports
-- Server-side pagination, search and filtering
-- Global error handling and request validation
-- Interactive API documentation with Swagger
-
-## Tech Stack
-
-| Layer | Technology |
-|---|---|
-| Framework | ASP.NET Core Web API (.NET 8) |
-| Language | C# |
-| ORM | Entity Framework Core |
-| Database | SQL Server |
-| Auth | JWT Bearer |
-| Docs | Swagger / OpenAPI |
-
-## Project Structure
-
-```
-Shopora.API/
-├── Controllers/     # API endpoints
-├── Data/            # ApplicationDbContext, migrations
-├── Models/          # Entities
-├── DTOs/            # Data transfer objects
-├── Services/        # Business logic
-├── Repositories/    # Data access
-├── Mappings/        # Object mapping profiles
-├── Middleware/      # Exception handling, etc.
-├── Program.cs
-└── appsettings.json
+```powershell
+dotnet run --project .\ECommerce.API\ECommerce.API.csproj
 ```
 
-## Getting Started
+The API applies idempotent additive schema updates when it connects to SQL Server. These updates add fashion product metadata, per-size/color inventory and order-line selections, and create the fashion category tree. Existing product and order records are retained; existing products default to unpublished in the fashion storefront until an administrator explicitly marks an appropriate product as fashion.
 
-### Prerequisites
+Fashion products require a fashion category and variant stock entries. Selected size and color are stored on cart and order lines; historical order lines keep null variant values.
 
-- [.NET 8 SDK](https://dotnet.microsoft.com/download)
-- SQL Server (LocalDB, Express or Docker)
-- Visual Studio 2022 or VS Code
+The API also creates a singleton storefront-settings table. Public reads provide the brand and homepage presentation; administrator-only updates persist images, the storefront button color, and clearly labeled demo product/review content. Demo content is for presentation and is not part of the purchasable catalog.
 
-### Installation
+The API adds a phone blacklist with soft deactivation. Active entries block authenticated order creation when the account phone matches; confirmatrices can only view entries when the administrator grants the `blacklist` page permission. Inventory is read-only for confirmatrices with the `inventory` permission; stock adjustments remain administrator-only.
 
-1. **Clone the repository**
+## WhatsApp Business Cloud API
 
-   ```bash
-   git clone https://github.com/YOUR-USERNAME/shopora-api.git
-   cd shopora-api
-   ```
+An administrator configures the Meta Phone Number ID, access token, app secret, and webhook verify token in the admin WhatsApp settings page. Secret values are encrypted with ASP.NET Core Data Protection and are never returned to the browser. Persist and protect the Data Protection key ring for the API identity, especially when deploying to another machine or multiple instances, or stored credentials will no longer decrypt.
 
-2. **Configure the connection string and JWT settings**
-
-   Do not commit secrets. Use user-secrets:
-
-   ```bash
-   dotnet user-secrets init
-   dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=localhost;Database=ECommerceDB;Trusted_Connection=True;TrustServerCertificate=True;"
-   dotnet user-secrets set "Jwt:Key" "YOUR_LONG_RANDOM_SECRET_KEY"
-   dotnet user-secrets set "Jwt:Issuer" "Shopora.API"
-   dotnet user-secrets set "Jwt:Audience" "Shopora.Web"
-   ```
-
-3. **Apply the database migrations**
-
-   ```bash
-   dotnet ef database update
-   ```
-
-4. **Run the API**
-
-   ```bash
-   dotnet run
-   ```
-
-   - API: `https://localhost:7001`
-   - Swagger: `https://localhost:7001/swagger`
-
-## API Overview
-
-| Resource | Endpoint | Description |
-|---|---|---|
-| Auth | `/api/auth` | Register, login |
-| Users | `/api/users` | User management |
-| Categories | `/api/categories` | Product categories |
-| SubCategories | `/api/subcategories` | Sub-categories |
-| Products | `/api/products` | Product catalog |
-| Suppliers | `/api/suppliers` | Suppliers |
-| Orders | `/api/orders` | Orders and order items |
-| Payments | `/api/payments` | Payments |
-| PaymentMethods | `/api/paymentmethods` | Payment methods |
-| Shipments | `/api/shipments` | Shipping tracking |
-| Discounts | `/api/discounts` | Discount codes |
-| Cancellations | `/api/ordercancellations` | Order cancellations |
-| Reviews | `/api/reviews` | Product reviews |
-| Dashboard | `/api/dashboard` | Statistics |
-| Reports | `/api/reports` | Sales reports |
-
-Full documentation is available in Swagger.
-
-## CORS
-
-The API allows requests from the frontend dev server (`http://localhost:5173`). Update the allowed origins in `Program.cs` for production.
-
-## Roadmap
-
-- [ ] Shopping cart
-- [ ] Image upload for products
-- [ ] Refresh tokens
-- [ ] Unit tests (xUnit)
-- [ ] Docker and docker-compose
-- [ ] CI/CD pipeline
-- [ ] Deployment on Azure
-
-## Author
-
-**Saber Moujtazi** - .NET Full Stack Developer
-
-[LinkedIn](https://www.linkedin.com/in/saber-moujtazi-aa4b84323)
-
-## License
-
-This project is licensed under the MIT License.
+Register the public HTTPS callback `https://<api-host>/api/WhatsAppWebhook` in the Meta app, use the configured verify token, and subscribe to the `messages` webhook field. The inbox receives new webhook messages; it cannot import historic messages. Confirmatrices need the `whatsapp` page permission to read and reply through the shared number. Replies currently support text messages during Meta's 24-hour service window; approved templates and media downloads are not implemented.

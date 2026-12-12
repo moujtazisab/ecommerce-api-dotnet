@@ -2,6 +2,7 @@
 using System.Security.Claims;
 using ECommerce.API.Data;
 using ECommerce.API.Models;
+using ECommerce.API.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -25,6 +26,32 @@ public class OrdersController : ControllerBase
 
     private bool IsAdmin => User.IsInRole("Admin");
 
+    // GET: api/Orders/mine
+    [HttpGet("mine")]
+    public async Task<IActionResult> GetMine()
+    {
+        var orders = await _context.Orders
+            .AsNoTracking()
+            .Where(o => o.UserId == CurrentUserId)
+            .OrderByDescending(o => o.OrderDate)
+            .Select(o => new
+            {
+                o.OrderId,
+                o.OrderNumber,
+                o.OrderDate,
+                o.TotalQuantity,
+                o.SubTotal,
+                o.DiscountAmount,
+                o.ShippingAmount,
+                o.TotalAmount,
+                o.DeliveryType,
+                o.Status
+            })
+            .ToListAsync();
+
+        return Ok(orders);
+    }
+
     // GET: api/Orders
     // Admin only
     [HttpGet]
@@ -46,7 +73,11 @@ public class OrdersController : ControllerBase
                 o.ShippingAmount,
                 o.TotalAmount,
                 o.DeliveryType,
-                o.Status
+                o.Status,
+                o.AssignedConfirmatriceId,
+                AssignedConfirmatriceName = o.AssignedConfirmatrice == null
+                    ? null
+                    : o.AssignedConfirmatrice.FirstName + " " + o.AssignedConfirmatrice.LastName
             })
             .OrderByDescending(o => o.OrderDate)
             .ToListAsync();
@@ -93,6 +124,8 @@ public class OrdersController : ControllerBase
                     i.ProductId,
                     i.ProductName,
                     i.Sku,
+                    i.Size,
+                    i.Color,
                     i.OriginalPrice,
                     i.UnitPrice,
                     i.DiscountAmount,
@@ -123,6 +156,13 @@ public class OrdersController : ControllerBase
             return BadRequest(new
             {
                 message = "Delivery type cannot exceed 20 characters."
+            });
+
+        var deliveryType = request.DeliveryType.Trim().ToUpperInvariant();
+        if (deliveryType != "DELIVERY" && deliveryType != "PICKUP")
+            return BadRequest(new
+            {
+                message = "Delivery type must be DELIVERY or PICKUP."
             });
 
         if (string.IsNullOrWhiteSpace(request.ShippingAddress))
@@ -168,10 +208,25 @@ public class OrdersController : ControllerBase
             });
 
         var userId = CurrentUserId;
+        var customerPhone = await _context.Users
+            .Where(user => user.UserId == userId)
+            .Select(user => user.Phone)
+            .FirstOrDefaultAsync();
+        var normalizedPhone = PhoneNumberNormalizer.NormalizeOrNull(customerPhone);
+        if (normalizedPhone is not null &&
+            await _context.BlacklistedContacts.AnyAsync(entry =>
+                entry.IsActive && entry.NormalizedPhone == normalizedPhone))
+        {
+            return Conflict(new
+            {
+                message = "This phone number is blocked from placing new orders. Contact customer support if you believe this is an error."
+            });
+        }
 
         var cart = await _context.Carts
             .Include(c => c.CartItems)
             .ThenInclude(ci => ci.Product)
+            .ThenInclude(product => product.Variants)
             .FirstOrDefaultAsync(c => c.UserId == userId);
 
         if (cart == null || !cart.CartItems.Any())
@@ -189,16 +244,28 @@ public class OrdersController : ControllerBase
                     message = "Invalid cart quantity."
                 });
 
-            if (!item.Product.IsActive ||
-                !item.Product.IsAvailable)
+            if (!item.Product.IsFashionProduct)
+                return BadRequest(new
+                {
+                    message = "One or more items in your cart are no longer available in this shop."
+                });
+
+            if (!item.Product.IsActive || !item.Product.IsAvailable)
             {
                 return BadRequest(new
                 {
-                    message = $"Product {item.Product.Name} is unavailable."
+                    message = "One or more items in your cart are unavailable."
                 });
             }
 
-            if (item.Quantity > item.Product.Quantity)
+            var variant = FindVariant(item.Product, item.Size, item.Color);
+            if (item.Product.Variants.Count > 0 && variant == null)
+                return BadRequest(new
+                {
+                    message = $"The selected size and color for {item.Product.Name} are unavailable."
+                });
+
+            if (item.Quantity > (variant?.Quantity ?? item.Product.Quantity))
             {
                 return BadRequest(new
                 {
@@ -214,6 +281,7 @@ public class OrdersController : ControllerBase
         {
             decimal subTotal = 0;
             int totalQuantity = 0;
+            decimal discountAmount = 0;
 
             var order = new Order
             {
@@ -240,17 +308,21 @@ public class OrdersController : ControllerBase
             {
                 var product = cartItem.Product;
 
+                var originalPrice = product.OriginalPrice ?? product.Price;
                 var unitPrice = product.Price;
                 var totalPrice = unitPrice * cartItem.Quantity;
+                var itemDiscount = Math.Max(0, originalPrice - unitPrice) * cartItem.Quantity;
 
                 var orderItem = new OrderItem
                 {
                     ProductId = product.ProductId,
                     ProductName = product.Name,
                     Sku = product.Sku,
+                    Size = cartItem.Size,
+                    Color = cartItem.Color,
                     OriginalPrice = product.OriginalPrice,
                     UnitPrice = unitPrice,
-                    DiscountAmount = 0,
+                    DiscountAmount = itemDiscount,
                     Quantity = cartItem.Quantity,
                     TotalPrice = totalPrice
                 };
@@ -258,13 +330,21 @@ public class OrdersController : ControllerBase
                 order.OrderItems.Add(orderItem);
 
                 subTotal += totalPrice;
+                discountAmount += itemDiscount;
                 totalQuantity += cartItem.Quantity;
+
+                var variant = FindVariant(product, cartItem.Size, cartItem.Color);
+                if (variant != null)
+                    variant.Quantity -= cartItem.Quantity;
 
                 product.Quantity -= cartItem.Quantity;
             }
 
             order.SubTotal = subTotal;
             order.TotalQuantity = totalQuantity;
+            order.DiscountAmount = discountAmount;
+            order.ShippingAmount =
+                deliveryType == "DELIVERY" ? 30m : 0m;
 
             order.TotalAmount =
                 order.SubTotal -
@@ -276,6 +356,44 @@ public class OrdersController : ControllerBase
 
             // Remove cart items after successful order creation.
             _context.CartItems.RemoveRange(cart.CartItems);
+
+            await _context.SaveChangesAsync();
+
+            var paymentMethod = request.PaymentMethodId.HasValue
+                ? await _context.PaymentMethods.FirstOrDefaultAsync(pm =>
+                    pm.PaymentMethodId == request.PaymentMethodId.Value && pm.IsActive)
+                : await _context.PaymentMethods.FirstOrDefaultAsync(pm =>
+                    pm.IsActive &&
+                    (pm.Code == "COD" || pm.Code == "CASH_ON_DELIVERY"));
+
+            if (paymentMethod == null)
+            {
+                paymentMethod = new PaymentMethod
+                {
+                    Name = "Paiement à la livraison",
+                    Code = "COD",
+                    IsActive = true
+                };
+                _context.PaymentMethods.Add(paymentMethod);
+                await _context.SaveChangesAsync();
+            }
+
+            _context.Payments.Add(new Payment
+            {
+                OrderId = order.OrderId,
+                PaymentMethodId = paymentMethod.PaymentMethodId,
+                Amount = order.TotalAmount,
+                Status = "PENDING",
+                CreatedAt = DateTime.UtcNow
+            });
+
+            _context.Shipments.Add(new Shipment
+            {
+                OrderId = order.OrderId,
+                TrackingNumber = $"TRK-{order.OrderNumber[4..]}",
+                Carrier = "Service de livraison",
+                Status = "PREPARING"
+            });
 
             await _context.SaveChangesAsync();
 
@@ -303,6 +421,11 @@ public class OrdersController : ControllerBase
         }
     }
 
+    private static ProductVariant? FindVariant(Product product, string? size, string? color) =>
+        product.Variants.FirstOrDefault(variant =>
+            string.Equals(variant.Size, size ?? string.Empty, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(variant.Color, color ?? string.Empty, StringComparison.OrdinalIgnoreCase));
+
     // PATCH: api/Orders/1/status
     // Admin changes order status.
     // Every change is automatically recorded in OrderStatusHistory.
@@ -320,7 +443,9 @@ public class OrdersController : ControllerBase
             "PROCESSING",
             "SHIPPED",
             "DELIVERED",
-            "CANCELLED"
+            "CANCELLED",
+            "NO_ANSWER",
+            "CALLBACK"
         };
 
         var newStatus = request.Status?.Trim().ToUpperInvariant();
@@ -335,6 +460,9 @@ public class OrdersController : ControllerBase
         }
 
         var order = await _context.Orders
+            .Include(item => item.OrderItems)
+            .ThenInclude(item => item.Product)
+            .ThenInclude(product => product.Variants)
             .FirstOrDefaultAsync(o => o.OrderId == id);
 
         if (order == null)
@@ -354,6 +482,20 @@ public class OrdersController : ControllerBase
                 order.OrderId,
                 order.Status
             });
+        }
+
+        if (oldStatus == "CANCELLED")
+            return Conflict(new { message = "A cancelled order cannot be reopened through this endpoint." });
+
+        if (newStatus == "CANCELLED")
+        {
+            var cancellableStatuses = new[] { "PENDING", "CONFIRMED", "PAID", "PROCESSING", "NO_ANSWER", "CALLBACK" };
+            if (!cancellableStatuses.Contains(oldStatus, StringComparer.OrdinalIgnoreCase))
+                return Conflict(new { message = "This order can no longer be cancelled." });
+
+            var stockError = InventoryStockService.RestoreOrderStock(order);
+            if (stockError is not null)
+                return Conflict(new { message = stockError });
         }
 
         // Update order status.
@@ -381,6 +523,38 @@ public class OrdersController : ControllerBase
             order.OrderId,
             OldStatus = oldStatus,
             NewStatus = newStatus
+        });
+    }
+
+    [HttpPatch("{id}/assignment")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> AssignConfirmatrice(int id, UpdateOrderAssignmentRequest request)
+    {
+        var order = await _context.Orders.FirstOrDefaultAsync(item => item.OrderId == id);
+        if (order == null)
+            return NotFound(new { message = "Order not found." });
+
+        if (request.ConfirmatriceId.HasValue)
+        {
+            var confirmatriceExists = await _context.Users.AnyAsync(user =>
+                user.UserId == request.ConfirmatriceId.Value &&
+                user.RoleId == 3 &&
+                user.IsActive);
+
+            if (!confirmatriceExists)
+                return BadRequest(new { message = "Select an active confirmatrice." });
+        }
+
+        order.AssignedConfirmatriceId = request.ConfirmatriceId;
+        await _context.SaveChangesAsync();
+
+        return Ok(new
+        {
+            order.OrderId,
+            order.AssignedConfirmatriceId,
+            Message = request.ConfirmatriceId.HasValue
+                ? "Order assigned successfully."
+                : "Order assignment removed."
         });
     }
 
@@ -414,10 +588,13 @@ public record CreateOrderRequest(
     string ShippingCity,
     string? ShippingPostalCode,
     string? ShippingCountry,
-    string? Notes
+    string? Notes,
+    int? PaymentMethodId
 );
 
 public record UpdateOrderStatusRequest(
     string Status,
     string? Comment
 );
+
+public record UpdateOrderAssignmentRequest(int? ConfirmatriceId);

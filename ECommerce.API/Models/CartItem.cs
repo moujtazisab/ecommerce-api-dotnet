@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace ECommerce.API.Models;
 
 [Index("ProductId", Name = "IX_CartItems_ProductId")]
-[Index("CartId", "ProductId", Name = "UQ_CartItems_Cart_Product", IsUnique = true)]
+[Index("CartId", "ProductId", "Size", "Color", Name = "UQ_CartItems_Cart_Product_Variant", IsUnique = true)]
 public partial class CartItem
 {
     [Key]
@@ -16,6 +16,12 @@ public partial class CartItem
     public int CartId { get; set; }
 
     public int ProductId { get; set; }
+
+    [StringLength(50)]
+    public string? Size { get; set; }
+
+    [StringLength(100)]
+    public string? Color { get; set; }
 
     public int Quantity { get; set; }
 

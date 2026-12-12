@@ -20,6 +20,7 @@ public class SuppliersController : ControllerBase
     }
 
     // GET: api/Suppliers
+    [AllowAnonymous]
     [HttpGet]
     public async Task<IActionResult> GetAll()
     {
@@ -55,6 +56,11 @@ public class SuppliersController : ControllerBase
             return BadRequest(new { message = "Supplier name is required." });
 
         supplier.Name = supplier.Name.Trim();
+        supplier.Email = supplier.Email?.Trim();
+        supplier.Phone = supplier.Phone?.Trim();
+        supplier.Address = supplier.Address?.Trim();
+        if (supplier.CreatedAt == default)
+            supplier.CreatedAt = DateTime.UtcNow;
 
         var exists = await _context.Suppliers
             .AnyAsync(s => s.Name.ToLower() == supplier.Name.ToLower());
@@ -101,8 +107,11 @@ public class SuppliersController : ControllerBase
 
         // Update existing entity without replacing its relationships.
         existingSupplier.Name = name;
-
-        // Add other editable supplier properties here if your model has them.
+        existingSupplier.Email = supplier.Email?.Trim();
+        existingSupplier.Phone = supplier.Phone?.Trim();
+        existingSupplier.Address = supplier.Address?.Trim();
+        existingSupplier.ImageUrl = supplier.ImageUrl?.Trim();
+        existingSupplier.IsActive = supplier.IsActive;
 
         await _context.SaveChangesAsync();
 

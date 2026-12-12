@@ -16,6 +16,14 @@ public partial class Order
 
     public int UserId { get; set; }
 
+    public int? AssignedConfirmatriceId { get; set; }
+
+    [Precision(0)]
+    public DateTime? CallbackAt { get; set; }
+
+    [StringLength(500)]
+    public string? ConfirmationNotes { get; set; }
+
     [StringLength(50)]
     public string OrderNumber { get; set; } = null!;
 
@@ -68,6 +76,10 @@ public partial class Order
 
     [InverseProperty("Order")]
     public virtual Payment? Payment { get; set; }
+
+    [ForeignKey("AssignedConfirmatriceId")]
+    [InverseProperty("AssignedConfirmationOrders")]
+    public virtual User? AssignedConfirmatrice { get; set; }
 
     [InverseProperty("Order")]
     public virtual Shipment? Shipment { get; set; }

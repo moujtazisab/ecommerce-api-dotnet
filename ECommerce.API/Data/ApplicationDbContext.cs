@@ -16,6 +16,8 @@ public partial class ApplicationDbContext : DbContext
 
     public virtual DbSet<CartItem> CartItems { get; set; }
 
+    public virtual DbSet<BlacklistedContact> BlacklistedContacts { get; set; }
+
     public virtual DbSet<Category> Categories { get; set; }
 
     public virtual DbSet<Discount> Discounts { get; set; }
@@ -34,6 +36,8 @@ public partial class ApplicationDbContext : DbContext
 
     public virtual DbSet<Product> Products { get; set; }
 
+    public virtual DbSet<ProductVariant> ProductVariants { get; set; }
+
     public virtual DbSet<RefreshToken> RefreshTokens { get; set; }
 
     public virtual DbSet<Review> Reviews { get; set; }
@@ -45,6 +49,12 @@ public partial class ApplicationDbContext : DbContext
     public virtual DbSet<Supplier> Suppliers { get; set; }
 
     public virtual DbSet<User> Users { get; set; }
+
+    public virtual DbSet<WhatsAppSettings> WhatsAppSettings { get; set; }
+
+    public virtual DbSet<WhatsAppConversation> WhatsAppConversations { get; set; }
+
+    public virtual DbSet<WhatsAppMessage> WhatsAppMessages { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -68,6 +78,16 @@ public partial class ApplicationDbContext : DbContext
                 .HasConstraintName("FK_CartItems_Products");
         });
 
+        modelBuilder.Entity<BlacklistedContact>(entity =>
+        {
+            entity.Property(item => item.CreatedAt).HasDefaultValueSql("(sysutcdatetime())", "DF_BlacklistedContacts_CreatedAt");
+            entity.Property(item => item.IsActive).HasDefaultValue(true, "DF_BlacklistedContacts_IsActive");
+            entity.HasOne(item => item.CreatedByUser).WithMany()
+                .HasForeignKey(item => item.CreatedByUserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_BlacklistedContacts_Users");
+        });
+
         modelBuilder.Entity<Category>(entity =>
         {
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("(sysutcdatetime())", "DF_Categories_CreatedAt");
@@ -89,6 +109,11 @@ public partial class ApplicationDbContext : DbContext
             entity.HasOne(d => d.User).WithMany(p => p.Orders)
                 .OnDelete(DeleteBehavior.ClientSetNull)
                 .HasConstraintName("FK_Orders_Users");
+
+            entity.HasOne(d => d.AssignedConfirmatrice).WithMany(p => p.AssignedConfirmationOrders)
+                .HasForeignKey(d => d.AssignedConfirmatriceId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_Orders_AssignedConfirmatrice");
         });
 
         modelBuilder.Entity<OrderCancellation>(entity =>
@@ -148,6 +173,7 @@ public partial class ApplicationDbContext : DbContext
             entity.Property(e => e.IsActive).HasDefaultValue(true, "DF_Products_IsActive");
             entity.Property(e => e.IsAvailable).HasDefaultValue(true, "DF_Products_IsAvailable");
             entity.Property(e => e.MinStockThreshold).HasDefaultValue(5, "DF_Products_MinStockThreshold");
+            entity.Property(e => e.IsFashionProduct).HasDefaultValue(false, "DF_Products_IsFashionProduct");
 
             entity.HasOne(d => d.Discount).WithMany(p => p.Products).HasConstraintName("FK_Products_Discounts");
 
@@ -156,6 +182,20 @@ public partial class ApplicationDbContext : DbContext
                 .HasConstraintName("FK_Products_SubCategories");
 
             entity.HasOne(d => d.Supplier).WithMany(p => p.Products).HasConstraintName("FK_Products_Suppliers");
+        });
+
+        modelBuilder.Entity<ProductVariant>(entity =>
+        {
+            entity.Property(e => e.Size).HasDefaultValue(string.Empty);
+            entity.Property(e => e.Color).HasDefaultValue(string.Empty);
+            entity.ToTable(table => table.HasCheckConstraint(
+                "CK_ProductVariants_Quantity_NonNegative",
+                "[Quantity] >= 0"));
+
+            entity.HasOne(d => d.Product).WithMany(p => p.Variants)
+                .HasForeignKey(d => d.ProductId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_ProductVariants_Products");
         });
 
         modelBuilder.Entity<RefreshToken>(entity =>
@@ -210,6 +250,34 @@ public partial class ApplicationDbContext : DbContext
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("(sysutcdatetime())", "DF_Users_CreatedAt");
             entity.Property(e => e.IsActive).HasDefaultValue(true, "DF_Users_IsActive");
             entity.Property(e => e.RoleId).HasDefaultValue((byte)2, "DF_Users_RoleId");
+        });
+
+        modelBuilder.Entity<WhatsAppSettings>(entity =>
+        {
+            entity.ToTable(table => table.HasCheckConstraint(
+                "CK_WhatsAppSettings_SingleRow",
+                "[Id] = 1"));
+        });
+
+        modelBuilder.Entity<WhatsAppConversation>(entity =>
+        {
+            entity.Property(item => item.LastMessageAt).HasDefaultValueSql("(sysutcdatetime())", "DF_WhatsAppConversations_LastMessageAt");
+        });
+
+        modelBuilder.Entity<WhatsAppMessage>(entity =>
+        {
+            entity.Property(item => item.CreatedAt).HasDefaultValueSql("(sysutcdatetime())", "DF_WhatsAppMessages_CreatedAt");
+            entity.HasIndex(item => item.WhatsAppMessageIdFromProvider)
+                .IsUnique()
+                .HasFilter("[WhatsAppMessageIdFromProvider] IS NOT NULL");
+            entity.HasOne(item => item.Conversation).WithMany(conversation => conversation.Messages)
+                .HasForeignKey(item => item.WhatsAppConversationId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("FK_WhatsAppMessages_Conversations");
+            entity.HasOne<User>().WithMany()
+                .HasForeignKey(item => item.SentByUserId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_WhatsAppMessages_SentByUser");
         });
 
         OnModelCreatingPartial(modelBuilder);

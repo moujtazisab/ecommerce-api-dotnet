@@ -26,6 +26,54 @@ public class CartsController : ControllerBase
     private bool IsAdmin =>
         User.IsInRole("Admin");
 
+    // GET: api/Carts/me
+    // Returns or creates the authenticated user's cart.
+    [HttpGet("me")]
+    public async Task<IActionResult> GetMyCart()
+    {
+        var userId = CurrentUserId;
+        var cart = await _context.Carts
+            .Include(c => c.CartItems)
+            .ThenInclude(ci => ci.Product)
+            .ThenInclude(product => product.Variants)
+            .FirstOrDefaultAsync(c => c.UserId == userId);
+
+        if (cart == null)
+        {
+            cart = new Cart { UserId = userId };
+            _context.Carts.Add(cart);
+            await _context.SaveChangesAsync();
+        }
+
+        var result = new
+        {
+            cart.CartId,
+            cart.UserId,
+            Items = cart.CartItems.Select(ci => new
+            {
+                ci.CartItemId,
+                ci.ProductId,
+                ci.Size,
+                ci.Color,
+                ci.Quantity,
+                ProductName = ci.Product.Name,
+                ProductPrice = ci.Product.Price,
+                ProductImage = ci.Product.ImageUrl,
+                IsFashionProduct = ci.Product.IsFashionProduct,
+                ProductStock = ci.Product.Variants.Count > 0
+                    ? ci.Product.Variants
+                        .Where(variant =>
+                            variant.Size == (ci.Size ?? string.Empty) &&
+                            variant.Color == (ci.Color ?? string.Empty))
+                        .Select(variant => (int?)variant.Quantity)
+                        .FirstOrDefault() ?? 0
+                    : ci.Product.Quantity
+            }).ToList()
+        };
+
+        return Ok(result);
+    }
+
     // GET: api/Carts
     // Admin only
     [HttpGet]

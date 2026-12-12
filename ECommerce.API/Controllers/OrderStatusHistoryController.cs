@@ -47,6 +47,33 @@ public class OrderStatusHistoryController : ControllerBase
         return Ok(history);
     }
 
+    // GET: api/OrderStatusHistory/order/1
+    [HttpGet("order/{orderId}")]
+    public async Task<IActionResult> GetByOrder(int orderId)
+    {
+        var query = _context.OrderStatusHistories
+            .AsNoTracking()
+            .Where(h => h.OrderId == orderId);
+
+        if (!IsAdmin)
+            query = query.Where(h => h.Order.UserId == CurrentUserId);
+
+        var history = await query
+            .OrderBy(h => h.ChangedAt)
+            .Select(h => new
+            {
+                h.OrderStatusHistoryId,
+                h.OrderId,
+                h.OldStatus,
+                h.NewStatus,
+                h.Comment,
+                h.ChangedAt
+            })
+            .ToListAsync();
+
+        return Ok(history);
+    }
+
     // GET: api/OrderStatusHistory/1
     [HttpGet("{id}")]
     public async Task<IActionResult> GetById(long id)

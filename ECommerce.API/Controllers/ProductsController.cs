@@ -1,4 +1,5 @@
 ﻿
+﻿using System.Security.Claims;
 using ECommerce.API.Data;
 using ECommerce.API.Models;
 using Microsoft.AspNetCore.Authorization;
@@ -11,6 +12,16 @@ namespace ECommerce.API.Controllers;
 [Route("api/[controller]")]
 public class ProductsController : ControllerBase
 {
+    private static readonly HashSet<string> FashionCategoryNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Women",
+        "Men",
+        "Shoes",
+        "Bags",
+        "Accessories",
+        "Collections"
+    };
+
     private readonly ApplicationDbContext _context;
 
     public ProductsController(ApplicationDbContext context)
@@ -26,7 +37,7 @@ public class ProductsController : ControllerBase
     {
         var products = await _context.Products
             .AsNoTracking()
-            .Where(p => p.IsActive && p.IsAvailable)
+            .Where(p => p.IsActive && p.IsAvailable && p.IsFashionProduct)
             .Select(p => new
             {
                 p.ProductId,
@@ -39,9 +50,27 @@ public class ProductsController : ControllerBase
                 p.Quantity,
                 p.MinStockThreshold,
                 p.ImageUrl,
+                p.Colors,
+                p.Sizes,
+                p.Material,
+                p.Fit,
+                p.CareInstructions,
+                p.SizeGuide,
+                p.Specifications,
+                p.IsFashionProduct,
+                p.IsAvailable,
+                Variants = p.Variants.Select(v => new
+                {
+                    v.Size,
+                    v.Color,
+                    v.Quantity
+                }).ToList(),
                 p.SubCategoryId,
+                SubCategoryName = p.SubCategory.Name,
+                CategoryName = p.SubCategory.Category.Name,
                 p.SupplierId,
-                p.DiscountId
+                p.DiscountId,
+                p.CreatedAt
             })
             .ToListAsync();
 
@@ -55,7 +84,7 @@ public class ProductsController : ControllerBase
     {
         var product = await _context.Products
             .AsNoTracking()
-            .Where(p => p.ProductId == id && p.IsActive && p.IsAvailable)
+            .Where(p => p.ProductId == id && p.IsActive && p.IsAvailable && p.IsFashionProduct)
             .Select(p => new
             {
                 p.ProductId,
@@ -68,9 +97,27 @@ public class ProductsController : ControllerBase
                 p.Quantity,
                 p.MinStockThreshold,
                 p.ImageUrl,
+                p.Colors,
+                p.Sizes,
+                p.Material,
+                p.Fit,
+                p.CareInstructions,
+                p.SizeGuide,
+                p.Specifications,
+                p.IsFashionProduct,
+                p.IsAvailable,
+                Variants = p.Variants.Select(v => new
+                {
+                    v.Size,
+                    v.Color,
+                    v.Quantity
+                }).ToList(),
                 p.SubCategoryId,
+                SubCategoryName = p.SubCategory.Name,
+                CategoryName = p.SubCategory.Category.Name,
                 p.SupplierId,
-                p.DiscountId
+                p.DiscountId,
+                p.CreatedAt
             })
             .FirstOrDefaultAsync();
 
@@ -101,6 +148,20 @@ public class ProductsController : ControllerBase
                 p.Quantity,
                 p.MinStockThreshold,
                 p.ImageUrl,
+                p.Colors,
+                p.Sizes,
+                p.Material,
+                p.Fit,
+                p.CareInstructions,
+                p.SizeGuide,
+                p.Specifications,
+                p.IsFashionProduct,
+                Variants = p.Variants.Select(v => new
+                {
+                    v.Size,
+                    v.Color,
+                    v.Quantity
+                }).ToList(),
                 p.SubCategoryId,
                 p.SupplierId,
                 p.DiscountId,
@@ -112,6 +173,146 @@ public class ProductsController : ControllerBase
             .ToListAsync();
 
         return Ok(products);
+    }
+
+    [Authorize]
+    [HttpGet("admin/inventory")]
+    public async Task<IActionResult> GetInventory()
+    {
+        if (!User.IsInRole("Admin"))
+        {
+            if (!User.IsInRole("Confirmatrice") ||
+                !int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
+            {
+                return Forbid();
+            }
+
+            var user = await _context.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(item =>
+                    item.UserId == userId &&
+                    item.RoleId == 3 &&
+                    item.IsActive);
+            if (user is null)
+                return Unauthorized();
+
+            var permissions = ConfirmatricePermissionCatalog.Read(user.ConfirmatricePermissions);
+            if (!permissions.Contains(ConfirmatricePermissionCatalog.Inventory, StringComparer.Ordinal))
+                return Forbid();
+        }
+
+        var products = await _context.Products
+            .AsNoTracking()
+            .OrderBy(product => product.Name)
+            .Select(product => new
+            {
+                product.ProductId,
+                product.Name,
+                product.Sku,
+                product.ImageUrl,
+                product.IsActive,
+                product.IsAvailable,
+                product.MinStockThreshold,
+                product.SubCategoryId,
+                SubCategoryName = product.SubCategory.Name,
+                CategoryName = product.SubCategory.Category.Name,
+                Quantity = product.Variants.Any()
+                    ? product.Variants.Sum(variant => variant.Quantity)
+                    : product.Quantity,
+                Variants = product.Variants.Select(variant => new
+                {
+                    variant.ProductVariantId,
+                    variant.Size,
+                    variant.Color,
+                    variant.Quantity
+                }).ToList()
+            })
+            .ToListAsync();
+
+        return Ok(products.Select(product => new
+        {
+            product.ProductId,
+            product.Name,
+            product.Sku,
+            product.ImageUrl,
+            product.IsActive,
+            product.IsAvailable,
+            product.MinStockThreshold,
+            product.SubCategoryId,
+            product.SubCategoryName,
+            product.CategoryName,
+            product.Quantity,
+            IsOutOfStock = product.Quantity == 0,
+            IsLowStock = product.Quantity > 0 && product.Quantity <= product.MinStockThreshold,
+            product.Variants
+        }));
+    }
+
+    [Authorize(Roles = "Admin")]
+    [HttpPatch("{id:int}/inventory")]
+    public async Task<IActionResult> UpdateInventory(int id, UpdateInventoryRequest request)
+    {
+        if (request.MinStockThreshold < 0)
+            return BadRequest(new { message = "Stock threshold cannot be negative." });
+
+        var product = await _context.Products
+            .Include(item => item.Variants)
+            .FirstOrDefaultAsync(item => item.ProductId == id);
+
+        if (product is null)
+            return NotFound(new { message = "Product not found." });
+
+        if (product.Variants.Count > 0)
+        {
+            if (request.Variants is null ||
+                request.Variants.Count != product.Variants.Count ||
+                ValidateVariants(request.Variants) is not null)
+            {
+                return BadRequest(new
+                {
+                    message = "Provide a non-negative stock value for every existing size and color variant."
+                });
+            }
+
+            foreach (var requestedVariant in request.Variants)
+            {
+                var existingVariant = product.Variants.FirstOrDefault(variant =>
+                    string.Equals(variant.Size, NormalizeVariantValue(requestedVariant.Size), StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(variant.Color, NormalizeVariantValue(requestedVariant.Color), StringComparison.OrdinalIgnoreCase));
+
+                if (existingVariant is null)
+                    return BadRequest(new { message = "Stock entries must match the product's existing variants." });
+
+                existingVariant.Quantity = requestedVariant.Quantity;
+            }
+
+            product.Quantity = product.Variants.Sum(variant => variant.Quantity);
+        }
+        else
+        {
+            if (request.Quantity is null or < 0 || request.Variants is { Count: > 0 })
+                return BadRequest(new { message = "Provide a non-negative product stock quantity." });
+
+            product.Quantity = request.Quantity.Value;
+        }
+
+        product.MinStockThreshold = request.MinStockThreshold;
+        product.UpdatedAt = DateTime.UtcNow;
+
+        await _context.SaveChangesAsync();
+
+        return Ok(new
+        {
+            product.ProductId,
+            product.Quantity,
+            product.MinStockThreshold,
+            Variants = product.Variants.Select(variant => new
+            {
+                variant.Size,
+                variant.Color,
+                variant.Quantity
+            })
+        });
     }
 
     // POST: api/Products
@@ -132,11 +333,9 @@ public class ProductsController : ControllerBase
         if (request.Sku.Length > 100)
             return BadRequest(new { message = "SKU cannot exceed 100 characters." });
 
-        if (request.Brand?.Length > 100)
-            return BadRequest(new { message = "Brand cannot exceed 100 characters." });
-
-        if (request.ImageUrl?.Length > 500)
-            return BadRequest(new { message = "Image URL cannot exceed 500 characters." });
+        var productFieldsError = ValidateProductFields(request);
+        if (productFieldsError != null)
+            return BadRequest(new { message = productFieldsError });
 
         if (request.Price <= 0)
             return BadRequest(new { message = "Price must be greater than zero." });
@@ -147,11 +346,23 @@ public class ProductsController : ControllerBase
         if (request.Quantity < 0 || request.MinStockThreshold < 0)
             return BadRequest(new { message = "Stock values cannot be negative." });
 
-        var subCategoryExists = await _context.SubCategories
-            .AnyAsync(s => s.SubCategoryId == request.SubCategoryId);
+        var variantError = ValidateVariants(request.Variants);
+        if (variantError != null)
+            return BadRequest(new { message = variantError });
 
-        if (!subCategoryExists)
+        var fashionVariantError = ValidateFashionVariants(request);
+        if (fashionVariantError != null)
+            return BadRequest(new { message = fashionVariantError });
+
+        var subCategory = await _context.SubCategories
+            .Include(s => s.Category)
+            .FirstOrDefaultAsync(s => s.SubCategoryId == request.SubCategoryId);
+
+        if (subCategory == null)
             return BadRequest(new { message = "Subcategory not found." });
+
+        if (request.IsFashionProduct && !FashionCategoryNames.Contains(subCategory.Category.Name))
+            return BadRequest(new { message = "Fashion products must use a fashion category." });
 
         if (request.SupplierId.HasValue)
         {
@@ -187,9 +398,17 @@ public class ProductsController : ControllerBase
             Sku = sku,
             Price = request.Price,
             OriginalPrice = request.OriginalPrice,
-            Quantity = request.Quantity,
+            Quantity = request.Variants?.Sum(v => v.Quantity) ?? request.Quantity,
             MinStockThreshold = request.MinStockThreshold,
             ImageUrl = request.ImageUrl?.Trim(),
+            Colors = request.Colors?.Trim(),
+            Sizes = request.Sizes?.Trim(),
+            Material = request.Material?.Trim(),
+            Fit = request.Fit?.Trim(),
+            CareInstructions = request.CareInstructions?.Trim(),
+            SizeGuide = request.SizeGuide?.Trim(),
+            Specifications = request.Specifications?.Trim(),
+            IsFashionProduct = request.IsFashionProduct,
             SubCategoryId = request.SubCategoryId,
             SupplierId = request.SupplierId,
             DiscountId = request.DiscountId,
@@ -197,6 +416,19 @@ public class ProductsController : ControllerBase
             IsAvailable = request.IsAvailable,
             CreatedAt = DateTime.UtcNow
         };
+
+        if (request.Variants != null)
+        {
+            foreach (var variant in request.Variants)
+            {
+                product.Variants.Add(new ProductVariant
+                {
+                    Size = NormalizeVariantValue(variant.Size),
+                    Color = NormalizeVariantValue(variant.Color),
+                    Quantity = variant.Quantity
+                });
+            }
+        }
 
         _context.Products.Add(product);
 
@@ -241,13 +473,9 @@ public class ProductsController : ControllerBase
         if (string.IsNullOrWhiteSpace(request.Sku))
             return BadRequest(new { message = "SKU is required." });
 
-        if (request.Name.Length > 200 ||
-            request.Sku.Length > 100 ||
-            request.Brand?.Length > 100 ||
-            request.ImageUrl?.Length > 500)
-        {
-            return BadRequest(new { message = "One or more text fields exceed their maximum length." });
-        }
+        var productFieldsError = ValidateProductFields(request);
+        if (productFieldsError != null)
+            return BadRequest(new { message = productFieldsError });
 
         if (request.Price <= 0)
             return BadRequest(new { message = "Price must be greater than zero." });
@@ -258,11 +486,23 @@ public class ProductsController : ControllerBase
         if (request.Quantity < 0 || request.MinStockThreshold < 0)
             return BadRequest(new { message = "Stock values cannot be negative." });
 
-        var subCategoryExists = await _context.SubCategories
-            .AnyAsync(s => s.SubCategoryId == request.SubCategoryId);
+        var variantError = ValidateVariants(request.Variants);
+        if (variantError != null)
+            return BadRequest(new { message = variantError });
 
-        if (!subCategoryExists)
+        var fashionVariantError = ValidateFashionVariants(request);
+        if (fashionVariantError != null)
+            return BadRequest(new { message = fashionVariantError });
+
+        var subCategory = await _context.SubCategories
+            .Include(s => s.Category)
+            .FirstOrDefaultAsync(s => s.SubCategoryId == request.SubCategoryId);
+
+        if (subCategory == null)
             return BadRequest(new { message = "Subcategory not found." });
+
+        if (request.IsFashionProduct && !FashionCategoryNames.Contains(subCategory.Category.Name))
+            return BadRequest(new { message = "Fashion products must use a fashion category." });
 
         if (request.SupplierId.HasValue)
         {
@@ -296,9 +536,17 @@ public class ProductsController : ControllerBase
         product.Sku = sku;
         product.Price = request.Price;
         product.OriginalPrice = request.OriginalPrice;
-        product.Quantity = request.Quantity;
+        product.Quantity = request.Variants?.Sum(v => v.Quantity) ?? request.Quantity;
         product.MinStockThreshold = request.MinStockThreshold;
         product.ImageUrl = request.ImageUrl?.Trim();
+        product.Colors = request.Colors?.Trim();
+        product.Sizes = request.Sizes?.Trim();
+        product.Material = request.Material?.Trim();
+        product.Fit = request.Fit?.Trim();
+        product.CareInstructions = request.CareInstructions?.Trim();
+        product.SizeGuide = request.SizeGuide?.Trim();
+        product.Specifications = request.Specifications?.Trim();
+        product.IsFashionProduct = request.IsFashionProduct;
         product.SubCategoryId = request.SubCategoryId;
         product.SupplierId = request.SupplierId;
         product.DiscountId = request.DiscountId;
@@ -307,6 +555,9 @@ public class ProductsController : ControllerBase
 
         try
         {
+            if (request.Variants != null)
+                await SyncVariantsAsync(product.ProductId, request.Variants);
+
             await _context.SaveChangesAsync();
         }
         catch (DbUpdateException)
@@ -361,6 +612,109 @@ public class ProductsController : ControllerBase
             message = "Product deleted successfully."
         });
     }
+
+    private async Task SyncVariantsAsync(int productId, IReadOnlyCollection<ProductVariantRequest> requested)
+    {
+        var existing = await _context.ProductVariants
+            .Where(variant => variant.ProductId == productId)
+            .ToListAsync();
+
+        foreach (var variant in requested)
+        {
+            var size = NormalizeVariantValue(variant.Size);
+            var color = NormalizeVariantValue(variant.Color);
+            var match = existing.FirstOrDefault(current =>
+                string.Equals(current.Size, size, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(current.Color, color, StringComparison.OrdinalIgnoreCase));
+
+            if (match == null)
+            {
+                _context.ProductVariants.Add(new ProductVariant
+                {
+                    ProductId = productId,
+                    Size = size,
+                    Color = color,
+                    Quantity = variant.Quantity
+                });
+            }
+            else
+            {
+                match.Quantity = variant.Quantity;
+                existing.Remove(match);
+            }
+        }
+
+        _context.ProductVariants.RemoveRange(existing);
+    }
+
+    private static string? ValidateVariants(IReadOnlyCollection<ProductVariantRequest>? variants)
+    {
+        if (variants == null)
+            return null;
+
+        if (variants.Count > 500)
+            return "A product cannot have more than 500 size/color combinations.";
+
+        if (variants.Any(variant =>
+                variant.Quantity < 0 ||
+                variant.Size?.Length > 50 ||
+                variant.Color?.Length > 100))
+        {
+            return "Variant values exceed their limits or have negative stock.";
+        }
+
+        var keys = variants.Select(variant =>
+            $"{NormalizeVariantValue(variant.Size)}\u001f{NormalizeVariantValue(variant.Color)}");
+
+        return keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() == variants.Count
+            ? null
+            : "Duplicate size and color combinations are not allowed.";
+    }
+
+    private static string? ValidateFashionVariants(ProductRequest request)
+    {
+        if (!request.IsFashionProduct)
+            return null;
+
+        if (request.Variants is not { Count: > 0 })
+            return "Fashion products require at least one size/color stock entry.";
+
+        var sizes = request.Sizes?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) ?? [];
+        var colors = request.Colors?
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(value => NormalizeVariantValue(value.Split('|', 2)[0]))
+            .ToArray() ?? [];
+
+        if (request.Variants.Any(variant =>
+                (sizes.Length > 0 && !sizes.Contains(NormalizeVariantValue(variant.Size), StringComparer.OrdinalIgnoreCase)) ||
+                (sizes.Length == 0 && !string.IsNullOrWhiteSpace(variant.Size)) ||
+                (colors.Length > 0 && !colors.Contains(NormalizeVariantValue(variant.Color), StringComparer.OrdinalIgnoreCase)) ||
+                (colors.Length == 0 && !string.IsNullOrWhiteSpace(variant.Color))))
+        {
+            return "Stock entries must match the product's listed sizes and colors.";
+        }
+
+        return null;
+    }
+
+    private static string? ValidateProductFields(ProductRequest request)
+    {
+        return request.Name.Length > 200 ||
+               request.Sku.Length > 100 ||
+               request.Brand?.Length > 100 ||
+               request.ImageUrl?.Length > 500 ||
+               request.Colors?.Length > 500 ||
+               request.Sizes?.Length > 500 ||
+               request.Material?.Length > 200 ||
+               request.Fit?.Length > 100 ||
+               request.CareInstructions?.Length > 1000 ||
+               request.SizeGuide?.Length > 1000 ||
+               request.Specifications?.Length > 1000
+            ? "One or more product fields exceed their maximum length."
+            : null;
+    }
+
+    private static string NormalizeVariantValue(string? value) => value?.Trim() ?? string.Empty;
 }
 
 public class ProductRequest
@@ -378,9 +732,27 @@ public class ProductRequest
     public decimal Price { get; set; }
 
     public string? ImageUrl { get; set; }
+    public string? Colors { get; set; }
+    public string? Sizes { get; set; }
+    public string? Material { get; set; }
+    public string? Fit { get; set; }
+    public string? CareInstructions { get; set; }
+    public string? SizeGuide { get; set; }
+    public string? Specifications { get; set; }
+
+    public bool IsFashionProduct { get; set; }
+    public List<ProductVariantRequest>? Variants { get; set; }
 
     public int Quantity { get; set; }
     public int MinStockThreshold { get; set; }
 
     public bool IsAvailable { get; set; } = true;
 }
+
+public record ProductVariantRequest(string? Size, string? Color, int Quantity);
+
+public record UpdateInventoryRequest(
+    int? Quantity,
+    int MinStockThreshold,
+    List<ProductVariantRequest>? Variants
+);

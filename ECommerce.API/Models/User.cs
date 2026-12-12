@@ -41,6 +41,8 @@ public partial class User
     [StringLength(100)]
     public string? Country { get; set; }
 
+    public string? ConfirmatricePermissions { get; set; }
+
     public bool IsActive { get; set; }
 
     [Precision(0)]
@@ -66,4 +68,7 @@ public partial class User
 
     [InverseProperty("User")]
     public virtual ICollection<Review> Reviews { get; set; } = new List<Review>();
+
+    [InverseProperty("AssignedConfirmatrice")]
+    public virtual ICollection<Order> AssignedConfirmationOrders { get; set; } = new List<Order>();
 }

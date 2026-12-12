@@ -75,6 +75,54 @@ public class UsersController : ControllerBase
         return Ok(user);
     }
 
+    [HttpGet("{id}/permissions")]
+    public async Task<IActionResult> GetConfirmatricePermissions(int id)
+    {
+        var user = await _context.Users
+            .AsNoTracking()
+            .FirstOrDefaultAsync(item => item.UserId == id);
+
+        if (user == null)
+            return NotFound(new { message = "User not found." });
+
+        if (user.RoleId != 3)
+            return BadRequest(new { message = "Permissions are only configurable for confirmatrices." });
+
+        return Ok(new { permissions = ConfirmatricePermissionCatalog.Read(user.ConfirmatricePermissions) });
+    }
+
+    [HttpPut("{id}/permissions")]
+    public async Task<IActionResult> UpdateConfirmatricePermissions(
+        int id,
+        UpdateConfirmatricePermissionsRequest request)
+    {
+        var user = await _context.Users.FirstOrDefaultAsync(item => item.UserId == id);
+
+        if (user == null)
+            return NotFound(new { message = "User not found." });
+
+        if (user.RoleId != 3)
+            return BadRequest(new { message = "Permissions are only configurable for confirmatrices." });
+
+        if (request.Permissions is null ||
+            request.Permissions.Count == 0 ||
+            request.Permissions.Count > ConfirmatricePermissionCatalog.All.Count ||
+            request.Permissions.Any(permission =>
+                string.IsNullOrWhiteSpace(permission) ||
+                !ConfirmatricePermissionCatalog.IsAllowed(permission)))
+        {
+            return BadRequest(new { message = "Select at least one valid confirmatrice page." });
+        }
+
+        user.ConfirmatricePermissions = ConfirmatricePermissionCatalog.Serialize(
+            request.Permissions.Distinct(StringComparer.Ordinal));
+        user.UpdatedAt = DateTime.UtcNow;
+
+        await _context.SaveChangesAsync();
+
+        return Ok(new { permissions = ConfirmatricePermissionCatalog.Read(user.ConfirmatricePermissions) });
+    }
+
     // POST: api/Users
     [HttpPost]
     public async Task<IActionResult> Create(CreateUserRequest request)
@@ -93,6 +141,26 @@ public class UsersController : ControllerBase
             });
         }
 
+        if (request.Password.Length < 8)
+        {
+            return BadRequest(new
+            {
+                message = "Password must contain at least 8 characters."
+            });
+        }
+
+        if (request.FirstName.Length > 100 ||
+            request.LastName.Length > 100 ||
+            request.Email.Length > 255 ||
+            request.Phone?.Length > 30 ||
+            request.Address?.Length > 500 ||
+            request.City?.Length > 100 ||
+            request.PostalCode?.Length > 20 ||
+            request.Country?.Length > 100)
+        {
+            return BadRequest(new { message = "One or more user fields exceed their maximum length." });
+        }
+
         var email = request.Email.Trim().ToLowerInvariant();
 
         if (await _context.Users.AnyAsync(u => u.Email == email))
@@ -100,7 +168,7 @@ public class UsersController : ControllerBase
             return Conflict(new { message = "Email already exists." });
         }
 
-        if (request.RoleId != 1 && request.RoleId != 2)
+        if (request.RoleId is not (1 or 2 or 3))
         {
             return BadRequest(new { message = "Invalid role." });
         }
@@ -127,7 +195,10 @@ public class UsersController : ControllerBase
             City = request.City,
             PostalCode = request.PostalCode,
             Country = request.Country,
-            IsActive = true
+            IsActive = true,
+            ConfirmatricePermissions = request.RoleId == 3
+                ? ConfirmatricePermissionCatalog.Serialize(ConfirmatricePermissionCatalog.Default)
+                : null
         };
 
         _context.Users.Add(user);
@@ -153,6 +224,25 @@ public class UsersController : ControllerBase
         int id,
         UpdateUserRequest request)
     {
+        if (string.IsNullOrWhiteSpace(request.FirstName) ||
+            string.IsNullOrWhiteSpace(request.LastName) ||
+            string.IsNullOrWhiteSpace(request.Email))
+        {
+            return BadRequest(new { message = "First name, last name and email are required." });
+        }
+
+        if (request.FirstName.Length > 100 ||
+            request.LastName.Length > 100 ||
+            request.Email.Length > 255 ||
+            request.Phone?.Length > 30 ||
+            request.Address?.Length > 500 ||
+            request.City?.Length > 100 ||
+            request.PostalCode?.Length > 20 ||
+            request.Country?.Length > 100)
+        {
+            return BadRequest(new { message = "One or more user fields exceed their maximum length." });
+        }
+
         var user = await _context.Users.FindAsync(id);
 
         if (user == null)
@@ -166,16 +256,25 @@ public class UsersController : ControllerBase
             return Conflict(new { message = "Email already exists." });
         }
 
-        if (request.RoleId != 1 && request.RoleId != 2)
+        if (request.RoleId is not (1 or 2 or 3))
         {
             return BadRequest(new { message = "Invalid role." });
         }
 
+        if (id == CurrentUserId && (request.RoleId != 1 || !request.IsActive))
+            return BadRequest(new { message = "You cannot remove your own administrator access." });
+
+        var wasConfirmatrice = user.RoleId == 3;
         user.FirstName = request.FirstName.Trim();
         user.LastName = request.LastName.Trim();
         user.Email = email;
         user.Phone = request.Phone;
         user.RoleId = request.RoleId;
+        user.ConfirmatricePermissions = request.RoleId == 3
+            ? wasConfirmatrice && !string.IsNullOrWhiteSpace(user.ConfirmatricePermissions)
+                ? user.ConfirmatricePermissions
+                : ConfirmatricePermissionCatalog.Serialize(ConfirmatricePermissionCatalog.Default)
+            : null;
         user.Address = request.Address;
         user.City = request.City;
         user.PostalCode = request.PostalCode;
@@ -212,6 +311,11 @@ public class UsersController : ControllerBase
 
         return NoContent();
     }
+
+    private int CurrentUserId =>
+        int.TryParse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var userId)
+            ? userId
+            : 0;
 }
 
 public record CreateUserRequest(
@@ -239,3 +343,5 @@ public record UpdateUserRequest(
     string? Country,
     bool IsActive
 );
+
+public record UpdateConfirmatricePermissionsRequest(IReadOnlyList<string>? Permissions);

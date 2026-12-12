@@ -23,6 +23,9 @@ public partial class Supplier
     [StringLength(500)]
     public string? Address { get; set; }
 
+    [StringLength(1000)]
+    public string? ImageUrl { get; set; }
+
     public bool IsActive { get; set; }
 
     [Precision(0)]

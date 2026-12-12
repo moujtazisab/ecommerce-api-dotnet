@@ -20,6 +20,7 @@ public class SubCategoriesController : ControllerBase
     }
 
     // GET: api/SubCategories
+    [AllowAnonymous]
     [HttpGet]
     public async Task<IActionResult> GetAll()
     {
@@ -30,6 +31,8 @@ public class SubCategoriesController : ControllerBase
                 s.SubCategoryId,
                 s.Name,
                 s.Description,
+                s.IsActive,
+                s.ImageUrl,
                 s.CategoryId,
                 CategoryName = s.Category != null
                     ? s.Category.Name
@@ -53,6 +56,8 @@ public class SubCategoriesController : ControllerBase
                 s.Name,
                 s.Description,
                 s.CategoryId,
+                s.ImageUrl,
+                s.IsActive,
                 CategoryName = s.Category != null
                     ? s.Category.Name
                     : null
@@ -88,6 +93,10 @@ public class SubCategoriesController : ControllerBase
             return Conflict(new { message = "SubCategory already exists in this category." });
 
         subCategory.Name = name;
+        subCategory.Description = subCategory.Description?.Trim();
+        subCategory.ImageUrl = subCategory.ImageUrl?.Trim();
+        if (subCategory.CreatedAt == default)
+            subCategory.CreatedAt = DateTime.UtcNow;
 
         _context.SubCategories.Add(subCategory);
         await _context.SaveChangesAsync();
@@ -100,6 +109,7 @@ public class SubCategoriesController : ControllerBase
                 subCategory.SubCategoryId,
                 subCategory.Name,
                 subCategory.Description,
+                subCategory.IsActive,
                 subCategory.CategoryId
             }
         );
@@ -109,7 +119,7 @@ public class SubCategoriesController : ControllerBase
     [HttpPut("{id}")]
     public async Task<IActionResult> Update(int id, SubCategory subCategory)
     {
-        if (id != subCategory.SubCategoryId)
+        if (subCategory.SubCategoryId != 0 && id != subCategory.SubCategoryId)
             return BadRequest(new { message = "ID mismatch." });
 
         if (string.IsNullOrWhiteSpace(subCategory.Name))
@@ -139,6 +149,8 @@ public class SubCategoriesController : ControllerBase
         existingSubCategory.Name = name;
         existingSubCategory.Description = subCategory.Description;
         existingSubCategory.CategoryId = subCategory.CategoryId;
+        existingSubCategory.IsActive = subCategory.IsActive;
+        existingSubCategory.ImageUrl = subCategory.ImageUrl?.Trim();
 
         await _context.SaveChangesAsync();
 

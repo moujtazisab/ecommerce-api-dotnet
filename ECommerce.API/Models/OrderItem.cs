@@ -23,6 +23,12 @@ public partial class OrderItem
     [StringLength(100)]
     public string? Sku { get; set; }
 
+    [StringLength(50)]
+    public string? Size { get; set; }
+
+    [StringLength(100)]
+    public string? Color { get; set; }
+
     [Column(TypeName = "decimal(18, 2)")]
     public decimal? OriginalPrice { get; set; }
 

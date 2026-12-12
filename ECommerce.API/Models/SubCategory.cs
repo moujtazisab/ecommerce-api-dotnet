@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using Microsoft.AspNetCore.Mvc.ModelBinding.Validation;
 using Microsoft.EntityFrameworkCore;
 
 namespace ECommerce.API.Models;
@@ -21,6 +22,9 @@ public partial class SubCategory
     [StringLength(500)]
     public string? Description { get; set; }
 
+    [StringLength(500)]
+    public string? ImageUrl { get; set; }
+
     public bool IsActive { get; set; }
 
     [Precision(0)]
@@ -28,6 +32,7 @@ public partial class SubCategory
 
     [ForeignKey("CategoryId")]
     [InverseProperty("SubCategories")]
+    [ValidateNever]
     public virtual Category Category { get; set; } = null!;
 
     [InverseProperty("SubCategory")]

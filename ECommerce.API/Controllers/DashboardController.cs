@@ -108,4 +108,61 @@ public class DashboardController : ControllerBase
 
         return Ok(reviews);
     }
+
+    [HttpGet("analytics")]
+    public async Task<IActionResult> GetAnalytics()
+    {
+        var today = DateTime.UtcNow.Date;
+        var dailyStart = today.AddDays(-6);
+
+        var dailyPayments = await _context.Payments
+            .AsNoTracking()
+            .Where(p => p.Status == "PAID" &&
+                        p.PaymentDate.HasValue &&
+                        p.PaymentDate.Value >= dailyStart)
+            .Select(p => new { Date = p.PaymentDate!.Value.Date, p.Amount })
+            .ToListAsync();
+
+        var daily = Enumerable.Range(0, 7)
+            .Select(offset =>
+            {
+                var date = dailyStart.AddDays(offset);
+                var entries = dailyPayments.Where(p => p.Date == date).ToList();
+                return new
+                {
+                    date,
+                    revenue = entries.Sum(p => p.Amount),
+                    orders = entries.Count
+                };
+            })
+            .ToList();
+
+        var monthlyStart = new DateTime(today.Year, today.Month, 1).AddMonths(-11);
+        var monthlyPayments = await _context.Payments
+            .AsNoTracking()
+            .Where(p => p.Status == "PAID" &&
+                        p.PaymentDate.HasValue &&
+                        p.PaymentDate.Value >= monthlyStart)
+            .Select(p => new { p.PaymentDate, p.Amount })
+            .ToListAsync();
+
+        var monthly = Enumerable.Range(0, 12)
+            .Select(offset =>
+            {
+                var date = monthlyStart.AddMonths(offset);
+                var entries = monthlyPayments
+                    .Where(p => p.PaymentDate!.Value.Year == date.Year &&
+                                p.PaymentDate.Value.Month == date.Month)
+                    .ToList();
+                return new
+                {
+                    date,
+                    revenue = entries.Sum(p => p.Amount),
+                    orders = entries.Count
+                };
+            })
+            .ToList();
+
+        return Ok(new { daily, monthly });
+    }
 }
